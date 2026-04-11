@@ -1,66 +1,149 @@
+import numpy as np
+import os
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+
 from .chunking import chunk_text
-from .embeddings import Embedder
+from .storage import (
+    load_notes, save_note,
+    load_chunks, save_chunks,
+    load_embeddings, save_embeddings
+)
 from .semantic_embeddings import SemanticEmbedder
-from .search import cosine_similarity, get_top_k
+from .vector_index import VectorIndex
 
 
 class SmartNotepad:
-    def __init__(self, mode="tfidf"):
-        self.chunks = []
-        self.metadata = []
-        self.embeddings = None
+    def __init__(self):
+        # Load data
+        self.notes = load_notes()
+        self.chunk_objs = load_chunks()
+        self.chunks = [c["text"] for c in self.chunk_objs]
 
-        self.mode = mode
+        try:
+            self.embeddings = load_embeddings()
+        except:
+            self.embeddings = None
 
-        self.tfidf = Embedder()
+        # Models
         self.semantic = SemanticEmbedder()
+        self.tfidf = TfidfVectorizer()
 
-    def set_mode(self, mode):
-        if mode not in ["tfidf", "semantic"]:
-            raise ValueError("mode must be 'tfidf' or 'semantic'")
-        self.mode = mode
-        self._rebuild()
+        # Build TF-IDF
+        if self.chunks:
+            self.tfidf_matrix = self.tfidf.fit_transform(self.chunks)
+        else:
+            self.tfidf_matrix = None
 
-    def add_note(self, note_id, text):
+        # FAISS index
+        self.vector_index = None
+        if self.embeddings is not None:
+            dim = self.embeddings.shape[1]
+            self.vector_index = VectorIndex(dim)
+            self.vector_index.add(self.embeddings)
+
+    # -------------------------
+
+    def add_note(self, text):
+        note_id = len(self.notes)
+
+        # 1. Save note
+        note = {"note_id": note_id, "text": text}
+        save_note(note)
+        self.notes.append(note)
+
+        # 2. Chunk
         chunks = chunk_text(text)
 
+        start_idx = len(self.chunk_objs)
+        new_chunk_objs = []
+
         for i, chunk in enumerate(chunks):
-            self.chunks.append(chunk)
-            self.metadata.append({
+            obj = {
+                "chunk_id": start_idx + i,
                 "note_id": note_id,
-                "chunk_id": i
-            })
+                "text": chunk
+            }
+            new_chunk_objs.append(obj)
 
-        self._rebuild()
+        save_chunks(new_chunk_objs)
 
-    def _rebuild(self):
-        if not self.chunks:
-            return
+        self.chunk_objs.extend(new_chunk_objs)
+        self.chunks.extend([c["text"] for c in new_chunk_objs])
 
-        if self.mode == "tfidf":
-            self.embeddings = self.tfidf.fit_transform(self.chunks)
+        # 3. Embeddings
+        new_embeddings = self.semantic.encode(chunks)
+        save_embeddings(new_embeddings)
+
+        if self.embeddings is not None:
+            self.embeddings = np.vstack([self.embeddings, new_embeddings])
         else:
-            self.embeddings = self.semantic.fit_transform(self.chunks)
+            self.embeddings = new_embeddings
 
-    def search(self, query, k=5):
-        if self.embeddings is None:
+        # 4. Update FAISS
+        if self.vector_index is None:
+            dim = new_embeddings.shape[1]
+            self.vector_index = VectorIndex(dim)
+
+        self.vector_index.add(new_embeddings)
+
+        # 5. Rebuild TF-IDF
+        self.tfidf_matrix = self.tfidf.fit_transform(self.chunks)
+
+    # -------------------------
+
+    def search(self, query, k=3):
+        if not self.chunks:
             return []
 
-        if self.mode == "tfidf":
-            q_vec = self.tfidf.embed_query(query)
-        else:
-            q_vec = self.semantic.embed_query(query)
+        # --- TF-IDF ---
+        q_tfidf = self.tfidf.transform([query])
+        tfidf_scores = cosine_similarity(q_tfidf, self.tfidf_matrix)[0]
 
-        scores = cosine_similarity(self.embeddings, q_vec)
-        idxs = get_top_k(scores, k=k)
+        # --- Semantic via FAISS ---
+        q_sem = self.semantic.encode([query])
 
+        idxs_sem, dists = self.vector_index.search(q_sem, k=len(self.chunks))
+
+        sem_scores = np.zeros(len(self.chunks))
+        for idx, dist in zip(idxs_sem, dists):
+            sem_scores[idx] = 1 / (1 + dist)
+
+        # --- Hybrid ---
+        alpha = 0.5
+        scores = alpha * sem_scores + (1 - alpha) * tfidf_scores
+
+        idxs = np.argsort(scores)[::-1]
+
+        # --- Return FULL notes ---
         results = []
+        seen_notes = set()
+
         for i in idxs:
-            results.append({
-                "text": self.chunks[i],
-                "score": float(scores[i]),
-                "meta": self.metadata[i],
-                "mode": self.mode
-            })
+            note_id = self.chunk_objs[i]["note_id"]
+
+            if note_id in seen_notes:
+                continue
+
+            seen_notes.add(note_id)
+
+            full_note = self.notes[note_id]["text"]
+            results.append((scores[i], full_note))
+
+            if len(results) >= k:
+                break
 
         return results
+
+    # -------------------------
+
+    def reset(self):
+        for f in ["data/notes.json", "data/chunks.json", "data/embeddings.npy", "data/faiss.index"]:
+            if os.path.exists(f):
+                os.remove(f)
+
+        self.notes = []
+        self.chunk_objs = []
+        self.chunks = []
+        self.embeddings = None
+        self.vector_index = None

@@ -1,27 +1,29 @@
 from app.notepad import SmartNotepad
 
-
 def main():
-    npad = SmartNotepad(mode="tfidf")
-
-    npad.add_note(1, "Machine learning allows computers to learn from data.")
-    npad.add_note(2, "Cosine similarity compares vector angles in high dimensional space.")
-    npad.add_note(3, "Semantic search uses embeddings to match meaning instead of keywords.")
+    npad = SmartNotepad()
 
     while True:
-        cmd = input("\nCommand (search / mode tfidf / mode semantic): ")
+        cmd = input("\nCommand (add / search / exit / reset): ")
 
-        if cmd.startswith("mode"):
-            _, mode = cmd.split()
-            npad.set_mode(mode)
-            print(f"Switched to {mode}")
-            continue
+        if cmd == "exit":
+            break
 
-        results = npad.search(cmd)
+        elif cmd == "add":
+            text = input("Enter note: ")
+            npad.add_note(text)
+            print("Note added.")
 
-        for r in results:
-            print(f"\n[{r['mode']}] {r['score']:.3f}")
-            print(r["text"])
+        elif cmd == "reset":
+            npad.reset()
+            print("All data cleared.")
+
+        else:
+            results = npad.search(cmd)
+
+            for score, text in results:
+                print(f"\n[score] {score:.3f}")
+                print(text)
 
 
 if __name__ == "__main__":

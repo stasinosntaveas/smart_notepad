@@ -1,11 +1,10 @@
-def chunk_text(text, chunk_size=50, overlap=10):
+def chunk_text(text, chunk_size=8):
     words = text.split()
     chunks = []
 
-    i = 0
-    while i < len(words):
-        chunk = words[i:i + chunk_size]
-        chunks.append(" ".join(chunk))
-        i += chunk_size - overlap
+    for i in range(0, len(words), chunk_size):
+        chunk = " ".join(words[i:i + chunk_size])
+        chunks.append(chunk)
 
     return chunks
+
