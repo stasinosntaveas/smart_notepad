@@ -11,6 +11,7 @@ from .storage import (
 )
 from .semantic_embeddings import SemanticEmbedder
 from .vector_index import VectorIndex
+from .generator import Generator
 
 
 class SmartNotepad:
@@ -19,6 +20,7 @@ class SmartNotepad:
         self.notes = load_notes()
         self.chunk_objs = load_chunks()
         self.chunks = [c["text"] for c in self.chunk_objs]
+        self.generator = Generator()
 
         try:
             self.embeddings = load_embeddings()
@@ -47,12 +49,12 @@ class SmartNotepad:
     def add_note(self, text):
         note_id = len(self.notes)
 
-        # 1. Save note
+        # Save note
         note = {"note_id": note_id, "text": text}
         save_note(note)
         self.notes.append(note)
 
-        # 2. Chunk
+        # Chunk
         chunks = chunk_text(text)
 
         start_idx = len(self.chunk_objs)
@@ -71,7 +73,7 @@ class SmartNotepad:
         self.chunk_objs.extend(new_chunk_objs)
         self.chunks.extend([c["text"] for c in new_chunk_objs])
 
-        # 3. Embeddings
+        # Embeddings
         new_embeddings = self.semantic.encode(chunks)
         save_embeddings(new_embeddings)
 
@@ -80,14 +82,14 @@ class SmartNotepad:
         else:
             self.embeddings = new_embeddings
 
-        # 4. Update FAISS
+        # Update FAISS
         if self.vector_index is None:
             dim = new_embeddings.shape[1]
             self.vector_index = VectorIndex(dim)
 
         self.vector_index.add(new_embeddings)
 
-        # 5. Rebuild TF-IDF
+        # Rebuild TF-IDF
         self.tfidf_matrix = self.tfidf.fit_transform(self.chunks)
 
     # -------------------------
@@ -96,11 +98,11 @@ class SmartNotepad:
         if not self.chunks:
             return []
 
-        # --- TF-IDF ---
+        # TF-IDF
         q_tfidf = self.tfidf.transform([query])
         tfidf_scores = cosine_similarity(q_tfidf, self.tfidf_matrix)[0]
 
-        # --- Semantic via FAISS ---
+        # Semantic via FAISS
         q_sem = self.semantic.encode([query])
 
         idxs_sem, dists = self.vector_index.search(q_sem, k=len(self.chunks))
@@ -109,17 +111,18 @@ class SmartNotepad:
         for idx, dist in zip(idxs_sem, dists):
             sem_scores[idx] = 1 / (1 + dist)
 
-        # --- Hybrid ---
+        # Hybrid Score
         alpha = 0.5
         scores = alpha * sem_scores + (1 - alpha) * tfidf_scores
 
         idxs = np.argsort(scores)[::-1]
 
-        # --- Return FULL notes ---
+        # Return notes
         results = []
         seen_notes = set()
 
         for i in idxs:
+            
             note_id = self.chunk_objs[i]["note_id"]
 
             if note_id in seen_notes:
@@ -128,12 +131,45 @@ class SmartNotepad:
             seen_notes.add(note_id)
 
             full_note = self.notes[note_id]["text"]
-            results.append((scores[i], full_note))
+
+            results.append({
+                "score": float(scores[i]),
+                "note_id": note_id,
+                "text": full_note
+            })
 
             if len(results) >= k:
                 break
 
         return results
+
+    # -------------------------
+
+    def ask(self, query, k=3):
+        results = self.search(query, k=k)
+
+        if not results:
+            return {
+                "answer": "No relevant notes found.",
+                "citations": []
+            }
+
+        contexts = [r["text"] for r in results]
+
+        answer = self.generator.generate(query, contexts)
+
+        citations = [
+            {
+                "note_id": r["note_id"],
+                "text": r["text"]
+            }
+            for r in results
+        ]
+
+        return {
+            "answer": answer,
+            "citations": citations
+        }
 
     # -------------------------
 
@@ -147,3 +183,4 @@ class SmartNotepad:
         self.chunks = []
         self.embeddings = None
         self.vector_index = None
+
