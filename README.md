@@ -1,8 +1,14 @@
 # Smart RAG Notepad
 
-A local Retrieval-Augmented Generation (RAG) system that lets users store notes, retrieve them using hybrid search (TF-IDF + semantic embeddings), and generate context-aware answers using an LLM.
+![Python](https://img.shields.io/badge/python-3.10+-blue)
+![FAISS](https://img.shields.io/badge/vector%20search-FAISS-orange)
+![Streamlit](https://img.shields.io/badge/UI-Streamlit-red)
+![OpenAI](https://img.shields.io/badge/LLM-OpenAI-green)
+![License](https://img.shields.io/badge/license-MIT-lightgrey)
 
-Built with FAISS, SentenceTransformers, Scikit-learn, and OpenAI GPT, with both a CLI and Streamlit interface.
+---
+
+A local hybrid Retrieval-Augmented Generation (RAG) system that lets you store notes, retrieve them using TF-IDF and semantic embeddings, and generate grounded answers with citations using an LLM.
 
 ---
 
