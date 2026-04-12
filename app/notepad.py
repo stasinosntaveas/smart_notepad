@@ -42,7 +42,6 @@ class SmartNotepad:
         if self.embeddings is not None:
             dim = self.embeddings.shape[1]
             self.vector_index = VectorIndex(dim)
-            self.vector_index.add(self.embeddings)
 
     # -------------------------
 
@@ -109,7 +108,8 @@ class SmartNotepad:
 
         sem_scores = np.zeros(len(self.chunks))
         for idx, dist in zip(idxs_sem, dists):
-            sem_scores[idx] = 1 / (1 + dist)
+            if 0 <= idx < len(sem_scores):
+                sem_scores[idx] = 1 / (1 + dist)
 
         # Hybrid Score
         alpha = 0.5
